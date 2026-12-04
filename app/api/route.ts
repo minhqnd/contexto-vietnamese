@@ -1,6 +1,15 @@
 import { NextResponse } from "next/server";
-import { readFile } from "fs/promises";
-import { join } from "path";
+import { env } from "cloudflare:workers";
+
+async function readContextoJson<T>(filename: string): Promise<T> {
+    const res = await (env as unknown as { ASSETS: { fetch: (req: Request) => Promise<Response> } }).ASSETS.fetch(
+        new Request(`https://assets.local/data/contexto/${filename}`)
+    );
+    if (!res.ok) {
+        throw new Error(`Failed to load ${filename}: ${res.status}`);
+    }
+    return res.json() as Promise<T>;
+}
 
 // CORS headers helper
 const corsHeaders = {
@@ -61,8 +70,8 @@ const denormalizeVietnamese = (text: string): string => {
 // Vercel giữ container warm ~5-15 phút, sau đó cache sẽ bị clear
 let rankLoader: Record<number, { slug: string; createdAt: string }> | null = null;
 
-// LRU cache với limit để tránh memory overflow khi có quá nhiều games
-const MAX_CACHED_GAMES = 20; // Giới hạn 20 games trong memory (~20-50MB tùy size)
+// LRU cache với limit để tránh memory overflow trên Worker (128MB isolate)
+const MAX_CACHED_GAMES = 4;
 const gameDataCache = new Map<string, {
     rank_map: Record<string, number>;
     hints?: number[];
@@ -71,9 +80,7 @@ const gameDataCache = new Map<string, {
 
 async function getRankLoader() {
     if (!rankLoader) {
-        const filePath = join(process.cwd(), 'lib', 'contexto', 'rankLoader.json');
-        const fileContent = await readFile(filePath, 'utf-8');
-        rankLoader = JSON.parse(fileContent);
+        rankLoader = await readContextoJson<Record<number, { slug: string; createdAt: string }>>('rankLoader.json');
     }
     return rankLoader;
 }
@@ -88,10 +95,8 @@ async function getGameData(slug: string) {
         return cached;
     }
 
-    // Cache miss - load from file
-    const filePath = join(process.cwd(), 'lib', 'contexto', `${slug}.json`);
-    const fileContent = await readFile(filePath, 'utf-8');
-    const gameData = JSON.parse(fileContent);
+    // Cache miss - load from Workers Static Assets
+    const gameData = await readContextoJson<{ rank_map: Record<string, number>; hints?: number[] }>(`${slug}.json`);
 
     // Evict oldest entry if cache is full (LRU)
     if (gameDataCache.size >= MAX_CACHED_GAMES) {

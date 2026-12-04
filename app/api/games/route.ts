@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { readFile } from "fs/promises";
-import { join } from "path";
+import { env } from "cloudflare:workers";
 
 // CORS headers helper
 const corsHeaders = {
@@ -24,9 +23,13 @@ export async function OPTIONS() {
 
 export async function GET() {
     try {
-        const filePath = join(process.cwd(), 'lib', 'contexto', 'rankLoader.json');
-        const fileContent = await readFile(filePath, 'utf-8');
-        const games: Record<string, GameData> = JSON.parse(fileContent);
+        const res = await (env as unknown as { ASSETS: { fetch: (req: Request) => Promise<Response> } }).ASSETS.fetch(
+            new Request("https://assets.local/data/contexto/rankLoader.json")
+        );
+        if (!res.ok) {
+            throw new Error(`Failed to load rankLoader.json: ${res.status}`);
+        }
+        const games: Record<string, GameData> = await res.json();
 
         // Tối ưu: chỉ trả về thông tin cần thiết, không lộ slug (có thể chứa target word)
         const optimizedGames: Record<number, { createdAt: string }> = {};
